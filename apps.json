@@ -1,1 +1,18 @@
-[]
+[
+    {
+        "id":  "VideoLAN.VLC",
+        "name":  "VLC media player"
+    },
+    {
+        "id":  "Mozilla.Firefox",
+        "name":  "Mozilla Firefox (en-US)"
+    },
+    {
+        "id":  "Valve.Steam",
+        "name":  "Steam"
+    },
+    {
+        "id":  "Brave.Brave",
+        "name":  "Brave"
+    }
+]
