@@ -309,10 +309,10 @@ $addAppBtn.Add_Click({
         Start-BackgroundJob -Work {
             param($svcPath, $q)
             . $svcPath
-            return ,(Search-WingetApps -Query $q)
+            Search-WingetApps -Query $q
         } -ArgumentList @($servicePath, $query) -OnComplete {
             param($result)
-            $rows = @($result | Select-Object -First 1)
+            $rows = @($result)
             $resultsGrid.ItemsSource = $rows
             if ($rows.Count -eq 0) {
                 $searchStatus.Text = "No packages found for '$query'."

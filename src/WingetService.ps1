@@ -54,7 +54,7 @@ function ConvertFrom-WingetTable {
     )
 
     if (-not $Lines -or $Lines.Count -lt 3) {
-        return ,@()
+        return @()
     }
 
     $sepIndex = -1
@@ -66,13 +66,13 @@ function ConvertFrom-WingetTable {
     }
 
     if ($sepIndex -lt 1) {
-        return ,@()
+        return @()
     }
 
     $headerLine = $Lines[$sepIndex - 1]
     $headerMatches = [regex]::Matches($headerLine, '\S+')
     if ($headerMatches.Count -lt 2) {
-        return ,@()
+        return @()
     }
 
     $columns = @()
@@ -92,7 +92,7 @@ function ConvertFrom-WingetTable {
     $srcCol = $columns | Where-Object { $_.Name -eq 'Source' } | Select-Object -First 1
 
     if (-not $nameCol -or -not $idCol) {
-        return ,@()
+        return @()
     }
 
     $results = @()
@@ -125,7 +125,7 @@ function ConvertFrom-WingetTable {
         }
     }
 
-    return ,$results
+    return $results
 }
 
 function Search-WingetApps {
@@ -136,12 +136,12 @@ function Search-WingetApps {
 
     $trimmed = $Query.Trim()
     if ([string]::IsNullOrWhiteSpace($trimmed)) {
-        return ,@()
+        return @()
     }
 
     $res = Invoke-WingetCommand -Arguments @('search', $trimmed, '--accept-source-agreements')
     $rows = ConvertFrom-WingetTable -Lines $res.Lines
-    return ,$rows
+    return $rows
 }
 
 function Get-InstalledWingetIds {
