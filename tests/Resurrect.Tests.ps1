@@ -138,6 +138,19 @@ Describe 'WingetService' {
         $res.Output | Should Match 'Successfully installed'
     }
 
+    It 'returns Success = $true when Install-WingetApp reports already up to date (-1978335189)' {
+        Mock Invoke-WingetCommand {
+            [PSCustomObject]@{
+                ExitCode = -1978335189
+                Lines    = @('Found an existing package already installed.', 'No newer package versions are available from the configured sources.')
+            }
+        }
+
+        $res = Install-WingetApp -Id 'VideoLAN.VLC'
+        $res.Success | Should Be $true
+        $res.ExitCode | Should Be -1978335189
+    }
+
     It 'returns Success = $false with ExitCode when Install-WingetApp fails' {
         Mock Invoke-WingetCommand {
             [PSCustomObject]@{

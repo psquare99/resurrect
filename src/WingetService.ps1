@@ -286,8 +286,10 @@ function Install-WingetApp {
     }
 
     $outputText = ($res.Lines -join "`r`n").Trim()
+    # 0 = installed; -1978335189 (0x8A15002B) = already installed and up to date
+    $isSuccess = ($res.ExitCode -eq 0) -or ($res.ExitCode -eq -1978335189)
     return [PSCustomObject]@{
-        Success  = ($res.ExitCode -eq 0)
+        Success  = $isSuccess
         ExitCode = $res.ExitCode
         Output   = $outputText
     }
