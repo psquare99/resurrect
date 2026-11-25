@@ -25,6 +25,7 @@ function Start-BackgroundJob {
     param(
         [scriptblock]$Work,
         [object[]]$ArgumentList = @(),
+        [scriptblock]$OnTick,
         [scriptblock]$OnComplete,
         [scriptblock]$OnError
     )
@@ -42,6 +43,7 @@ function Start-BackgroundJob {
     $timer.Tag = @{
         PS         = $ps
         Handle     = $handle
+        OnTick     = $OnTick
         OnComplete = $OnComplete
         OnError    = $OnError
     }
@@ -49,6 +51,9 @@ function Start-BackgroundJob {
     $timer.Add_Tick({
         param($sender, $e)
         $state = $sender.Tag
+        if ($state.OnTick) {
+            & $state.OnTick
+        }
         if (-not $state.Handle.IsCompleted) {
             return
         }
@@ -191,10 +196,12 @@ function Start-InstallQueue {
         $installBtn.IsEnabled = $true
         Set-ToolbarEnabled -Enabled $true
 
+        $installProgress.IsIndeterminate = $false
         if ($wasCancelled) {
             $statusText.Text = 'Installation cancelled.'
             Write-AppLog 'Installation cancelled by user.'
         } else {
+            $installProgress.Value = 100
             $statusText.Text = 'Installation batch finished.'
             Write-AppLog 'Installation batch finished.'
         }
@@ -204,36 +211,76 @@ function Start-InstallQueue {
     $current = $Queue[$Index]
     $current.Status = 'Installing...'
     $appsGrid.Items.Refresh()
-    $statusText.Text = "Installing $($current.Name) ($($Index + 1) of $Total)..."
+    $installProgress.IsIndeterminate = $true
+    $installProgress.Value = 0
+    $statusText.Text = "Starting $($current.Name) ($($Index + 1) of $Total)..."
     Write-AppLog "Installing $($current.Name) ($($current.Id))..."
 
     $servicePath = Join-Path $scriptDir 'WingetService.ps1'
+    $lineQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+
+    $script:InstallState = @{
+        Queue     = $Queue
+        Index     = $Index
+        Total     = $Total
+        Current   = $current
+        LineQueue = $lineQueue
+    }
+
+    $script:DrainInstallQueue = {
+        $st = $script:InstallState
+        if (-not $st) { return }
+        $rawLine = $null
+        while ($st.LineQueue.TryDequeue([ref]$rawLine)) {
+            $parsed = ConvertFrom-WingetProgressLine -Line $rawLine
+            if ($parsed.Kind -eq 'Progress') {
+                $installProgress.IsIndeterminate = $false
+                $installProgress.Value = $parsed.Percent
+                $statusText.Text = "Downloading $($st.Current.Name) ($($st.Index + 1) of $($st.Total))... $($parsed.Label) ($($parsed.Percent)%)"
+            } elseif ($parsed.Kind -eq 'Log') {
+                Write-AppLog $parsed.Label
+                if ($parsed.Label -match 'Starting package install|Installing') {
+                    $installProgress.IsIndeterminate = $true
+                    $statusText.Text = "Installing $($st.Current.Name) ($($st.Index + 1) of $($st.Total))..."
+                }
+            }
+        }
+    }
 
     Start-BackgroundJob -Work {
-        param($svcPath, $appId)
+        param($svcPath, $appId, $outQueue)
         . $svcPath
-        return (Install-WingetApp -Id $appId)
-    } -ArgumentList @($servicePath, $current.Id) -OnComplete {
+        $cb = {
+            param($line)
+            $outQueue.Enqueue($line)
+        }
+        return (Install-WingetApp -Id $appId -OnOutput $cb)
+    } -ArgumentList @($servicePath, $current.Id, $lineQueue) -OnTick $script:DrainInstallQueue -OnComplete {
         param($result)
+        & $script:DrainInstallQueue
+        $st = $script:InstallState
+        $installProgress.IsIndeterminate = $false
         $res = $result | Select-Object -First 1
         if ($res.Success) {
-            $current.Status = 'Done'
-            $current.IsSelected = $false
-            Write-AppLog "Installed $($current.Id) successfully."
+            $st.Current.Status = 'Done'
+            $st.Current.IsSelected = $false
+            $installProgress.Value = 100
+            Write-AppLog "Installed $($st.Current.Id) successfully."
         } else {
-            $current.Status = 'Failed'
-            Write-AppLog "Failed $($current.Id) (exit code $($res.ExitCode)). $($res.Output)"
+            $st.Current.Status = 'Failed'
+            Write-AppLog "Failed $($st.Current.Id) (exit code $($res.ExitCode))."
         }
         $appsGrid.Items.Refresh()
-        $installProgress.Value = [Math]::Round((($Index + 1) / $Total) * 100)
-        Start-InstallQueue -Queue $Queue -Index ($Index + 1) -Total $Total
+        Start-InstallQueue -Queue $st.Queue -Index ($st.Index + 1) -Total $st.Total
     } -OnError {
         param($err)
-        $current.Status = 'Failed'
+        & $script:DrainInstallQueue
+        $st = $script:InstallState
+        $installProgress.IsIndeterminate = $false
+        $st.Current.Status = 'Failed'
         $appsGrid.Items.Refresh()
-        Write-AppLog "Error installing $($current.Id): $err"
-        $installProgress.Value = [Math]::Round((($Index + 1) / $Total) * 100)
-        Start-InstallQueue -Queue $Queue -Index ($Index + 1) -Total $Total
+        Write-AppLog "Error installing $($st.Current.Id): $err"
+        Start-InstallQueue -Queue $st.Queue -Index ($st.Index + 1) -Total $st.Total
     }
 }
 

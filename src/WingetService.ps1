@@ -6,8 +6,71 @@
 function Invoke-WingetCommand {
     param(
         [Parameter(Mandatory = $true)]
-        [string[]]$Arguments
+        [string[]]$Arguments,
+
+        [scriptblock]$OnLine
     )
+
+    if ($OnLine) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'winget'
+        $psi.Arguments = ($Arguments | ForEach-Object {
+            if ($_ -match '\s') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+        }) -join ' '
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        [void]$proc.Start()
+
+        $lines = New-Object 'System.Collections.Generic.List[string]'
+        $sb = New-Object System.Text.StringBuilder
+        $reader = $proc.StandardOutput
+        $buf = New-Object char[] 256
+
+        while (($read = $reader.Read($buf, 0, $buf.Length)) -gt 0) {
+            for ($i = 0; $i -lt $read; $i++) {
+                $ch = $buf[$i]
+                if ($ch -eq "`r" -or $ch -eq "`n") {
+                    if ($sb.Length -gt 0) {
+                        $segment = $sb.ToString()
+                        [void]$sb.Clear()
+                        [void]$lines.Add($segment)
+                        & $OnLine $segment
+                    }
+                } else {
+                    [void]$sb.Append($ch)
+                }
+            }
+        }
+
+        if ($sb.Length -gt 0) {
+            $segment = $sb.ToString()
+            [void]$lines.Add($segment)
+            & $OnLine $segment
+        }
+
+        $errText = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        if (-not [string]::IsNullOrWhiteSpace($errText)) {
+            foreach ($errLine in ($errText -split "`r?`n")) {
+                if (-not [string]::IsNullOrWhiteSpace($errLine)) {
+                    [void]$lines.Add($errLine)
+                    & $OnLine $errLine
+                }
+            }
+        }
+
+        return [PSCustomObject]@{
+            ExitCode = $proc.ExitCode
+            Lines    = @($lines)
+        }
+    }
 
     $prevEncoding = [Console]::OutputEncoding
     try {
@@ -156,16 +219,71 @@ function Get-InstalledWingetIds {
     return ,$set
 }
 
+function ConvertTo-ByteCount {
+    param(
+        [double]$Value,
+        [string]$Unit
+    )
+
+    switch ($Unit.ToUpperInvariant()) {
+        'B'  { return $Value }
+        'KB' { return $Value * 1024 }
+        'MB' { return $Value * 1048576 }
+        'GB' { return $Value * 1073741824 }
+        default { return $Value }
+    }
+}
+
+function ConvertFrom-WingetProgressLine {
+    param(
+        [AllowEmptyString()]
+        [string]$Line
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Line)) {
+        return [PSCustomObject]@{ Kind = 'Noise'; Percent = $null; Label = '' }
+    }
+
+    $trimmed = $Line.Trim()
+
+    if ($trimmed -match '(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\s*/\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)') {
+        $downloaded = ConvertTo-ByteCount -Value ([double]$Matches[1]) -Unit $Matches[2]
+        $total = ConvertTo-ByteCount -Value ([double]$Matches[3]) -Unit $Matches[4]
+        $pct = if ($total -gt 0) { [Math]::Min(100, [Math]::Max(0, [int][Math]::Round(($downloaded / $total) * 100))) } else { 0 }
+        $label = "$($Matches[1]) $($Matches[2]) / $($Matches[3]) $($Matches[4])"
+        return [PSCustomObject]@{ Kind = 'Progress'; Percent = $pct; Label = $label }
+    }
+
+    if ($trimmed -match '(?<!\d)(\d{1,3})\s*%') {
+        $pct = [Math]::Min(100, [Math]::Max(0, [int]$Matches[1]))
+        return [PSCustomObject]@{ Kind = 'Progress'; Percent = $pct; Label = "$pct%" }
+    }
+
+    if ($trimmed -match '^[-\\|/\u2580-\u259F\s]+$') {
+        return [PSCustomObject]@{ Kind = 'Noise'; Percent = $null; Label = '' }
+    }
+
+    return [PSCustomObject]@{ Kind = 'Log'; Percent = $null; Label = $trimmed }
+}
+
 function Install-WingetApp {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$Id
+        [string]$Id,
+
+        [scriptblock]$OnOutput
     )
 
-    $res = Invoke-WingetCommand -Arguments @(
+    $args = @(
         'install', '--id', $Id, '-e', '--silent',
         '--accept-package-agreements', '--accept-source-agreements'
     )
+
+    if ($OnOutput) {
+        $res = Invoke-WingetCommand -Arguments $args -OnLine $OnOutput
+    } else {
+        $res = Invoke-WingetCommand -Arguments $args
+    }
 
     $outputText = ($res.Lines -join "`r`n").Trim()
     return [PSCustomObject]@{

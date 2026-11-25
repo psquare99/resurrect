@@ -1,4 +1,4 @@
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+﻿$here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 
 $appStorePath = Join-Path $root 'src\AppStore.ps1'
@@ -167,5 +167,31 @@ Describe 'WingetService' {
         $ids = Get-InstalledWingetIds
         $ids.Contains('videolan.vlc') | Should Be $true
         $ids.Contains('Git.Git') | Should Be $false
+    }
+
+    It 'parses MB/MB download progress lines into percentage and label' {
+        $p = ConvertFrom-WingetProgressLine -Line '  ████████████░░░░░░░░  25.0 MB / 50.0 MB'
+        $p.Kind | Should Be 'Progress'
+        $p.Percent | Should Be 50
+        $p.Label | Should Be '25.0 MB / 50.0 MB'
+    }
+
+    It 'parses KB/MB mixed units into accurate percentage' {
+        $p = ConvertFrom-WingetProgressLine -Line '  512 KB / 2.0 MB'
+        $p.Kind | Should Be 'Progress'
+        $p.Percent | Should Be 25
+    }
+
+    It 'parses percentage-only progress lines' {
+        $p = ConvertFrom-WingetProgressLine -Line '  73% '
+        $p.Kind | Should Be 'Progress'
+        $p.Percent | Should Be 73
+    }
+
+    It 'filters spinner-only noise and keeps status lines' {
+        (ConvertFrom-WingetProgressLine -Line '   \ ').Kind | Should Be 'Noise'
+        $s = ConvertFrom-WingetProgressLine -Line 'Downloading https://get.videolan.org/vlc.exe'
+        $s.Kind | Should Be 'Log'
+        $s.Label | Should Be 'Downloading https://get.videolan.org/vlc.exe'
     }
 }
