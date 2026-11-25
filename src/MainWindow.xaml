@@ -1,0 +1,94 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Resurrect — Essential App Installer"
+        Height="640" Width="860" MinHeight="500" MinWidth="700"
+        WindowStartupLocation="CenterScreen"
+        Background="#F5F7FA"
+        FontFamily="Segoe UI">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="140"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="Resurrect" FontSize="22" FontWeight="SemiBold" Foreground="#111827"/>
+            <TextBlock Text="Select your essential apps and install them in one click via winget."
+                       FontSize="12" Foreground="#6B7280" Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <!-- Toolbar -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,10" LastChildFill="False">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button x:Name="AddAppButton" Content="+ Add App" Padding="12,6" Margin="0,0,8,0"
+                        Background="#FFFFFF" BorderBrush="#D1D5DB" Foreground="#111827" FontWeight="SemiBold"/>
+                <Button x:Name="RemoveSelectedButton" Content="Remove Checked" Padding="10,6" Margin="0,0,8,0"
+                        Background="#FFFFFF" BorderBrush="#D1D5DB" Foreground="#B91C1C"/>
+                <Button x:Name="SelectAllButton" Content="Select All" Padding="10,6" Margin="0,0,6,0"
+                        Background="#FFFFFF" BorderBrush="#D1D5DB"/>
+                <Button x:Name="DeselectAllButton" Content="Deselect All" Padding="10,6" Margin="0,0,6,0"
+                        Background="#FFFFFF" BorderBrush="#D1D5DB"/>
+                <Button x:Name="RefreshButton" Content="Refresh Status" Padding="10,6"
+                        Background="#FFFFFF" BorderBrush="#D1D5DB"/>
+            </StackPanel>
+
+            <Button x:Name="InstallButton" Content="Install Selected" DockPanel.Dock="Right"
+                    Padding="16,6" Background="#2563EB" Foreground="#FFFFFF" BorderBrush="#1D4ED8"
+                    FontWeight="SemiBold"/>
+        </DockPanel>
+
+        <!-- App List -->
+        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="4">
+            <DataGrid x:Name="AppsGrid"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      HeadersVisibility="Column"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="#F3F4F6"
+                      Background="#FFFFFF"
+                      BorderThickness="0"
+                      RowHeight="32"
+                      SelectionMode="Single">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="" Width="38"
+                                            Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                    <DataGridTextColumn Header="Application" Width="*" IsReadOnly="True"
+                                        Binding="{Binding Name}"/>
+                    <DataGridTextColumn Header="Winget ID" Width="250" IsReadOnly="True"
+                                        Binding="{Binding Id}"/>
+                    <DataGridTextColumn Header="Status" Width="130" IsReadOnly="True"
+                                        Binding="{Binding Status}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- Progress & Status -->
+        <Grid Grid.Row="3" Margin="0,10,0,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="StatusText" Grid.Row="0" Text="Ready." FontSize="12" Foreground="#374151" Margin="0,0,0,4"/>
+            <ProgressBar x:Name="InstallProgress" Grid.Row="1" Height="8" Minimum="0" Maximum="100" Value="0"/>
+        </Grid>
+
+        <!-- Output Log -->
+        <Border Grid.Row="4" Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="4">
+            <TextBox x:Name="LogBox"
+                     IsReadOnly="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     Background="Transparent"
+                     Foreground="#E5E7EB"
+                     BorderThickness="0"
+                     Padding="8"
+                     FontFamily="Consolas"
+                     FontSize="11"/>
+        </Border>
+    </Grid>
+</Window>
