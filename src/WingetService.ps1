@@ -152,6 +152,7 @@ function ConvertFrom-WingetTable {
     $nameCol = $columns | Where-Object { $_.Name -eq 'Name' } | Select-Object -First 1
     $idCol = $columns | Where-Object { $_.Name -eq 'Id' } | Select-Object -First 1
     $verCol = $columns | Where-Object { $_.Name -eq 'Version' } | Select-Object -First 1
+    $availCol = $columns | Where-Object { $_.Name -eq 'Available' } | Select-Object -First 1
     $srcCol = $columns | Where-Object { $_.Name -eq 'Source' } | Select-Object -First 1
 
     if (-not $nameCol -or -not $idCol) {
@@ -178,13 +179,15 @@ function ConvertFrom-WingetTable {
 
         $nameVal = Get-WingetField -Line $line -Start $nameCol.Start -End $nameCol.End
         $verVal = if ($verCol) { Get-WingetField -Line $line -Start $verCol.Start -End $verCol.End } else { '' }
+        $availVal = if ($availCol) { Get-WingetField -Line $line -Start $availCol.Start -End $availCol.End } else { '' }
         $srcVal = if ($srcCol) { Get-WingetField -Line $line -Start $srcCol.Start -End $srcCol.End } else { '' }
 
         $results += [PSCustomObject]@{
-            Name    = $nameVal
-            Id      = $idVal
-            Version = $verVal
-            Source  = $srcVal
+            Name      = $nameVal
+            Id        = $idVal
+            Version   = $verVal
+            Available = $availVal
+            Source    = $srcVal
         }
     }
 
@@ -207,16 +210,61 @@ function Search-WingetApps {
     return $rows
 }
 
-function Get-InstalledWingetIds {
-    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+function Get-InstalledWingetApps {
     $res = Invoke-WingetCommand -Arguments @('list', '--accept-source-agreements')
     $rows = ConvertFrom-WingetTable -Lines $res.Lines
+    return @($rows | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Id) })
+}
+
+function Get-InstalledWingetIds {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $rows = Get-InstalledWingetApps
     foreach ($row in $rows) {
-        if (-not [string]::IsNullOrWhiteSpace($row.Id)) {
-            [void]$set.Add($row.Id)
-        }
+        [void]$set.Add($row.Id)
     }
     return ,$set
+}
+
+function Get-WingetUpgrades {
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $res = Invoke-WingetCommand -Arguments @('upgrade', '--accept-source-agreements')
+    $rows = ConvertFrom-WingetTable -Lines $res.Lines
+    foreach ($row in $rows) {
+        if (-not [string]::IsNullOrWhiteSpace($row.Id) -and -not [string]::IsNullOrWhiteSpace($row.Available)) {
+            $map[$row.Id] = $row.Available
+        }
+    }
+    return ,$map
+}
+
+function Get-WingetErrorHint {
+    param(
+        [int]$ExitCode,
+        [AllowEmptyString()]
+        [string]$Output = ''
+    )
+
+    if ($ExitCode -eq 0 -or $ExitCode -eq -1978335189) {
+        return ''
+    }
+
+    if ($Output -match 'running|in use|close the application') {
+        return 'The app may be running. Close it and click Retry Failed.'
+    }
+    if ($Output -match 'administrator|elevation|access is denied|requires.*admin') {
+        return 'Requires Administrator privileges. Try running Resurrect as Admin.'
+    }
+    if ($Output -match 'hash|checksum') {
+        return 'Installer hash mismatch. The upstream package may be updating; try again later.'
+    }
+    if ($Output -match 'no package found|No applicable installer') {
+        return 'No compatible installer found for this Windows architecture.'
+    }
+    if ($ExitCode -eq -1978335212) {
+        return 'Package not found in winget sources.'
+    }
+
+    return "Exit code $ExitCode. Expand Logs for details."
 }
 
 function ConvertTo-ByteCount {
@@ -271,11 +319,14 @@ function Install-WingetApp {
         [Parameter(Mandatory = $true)]
         [string]$Id,
 
+        [switch]$Upgrade,
+
         [scriptblock]$OnOutput
     )
 
+    $verb = if ($Upgrade) { 'upgrade' } else { 'install' }
     $args = @(
-        'install', '--id', $Id, '-e', '--silent',
+        $verb, '--id', $Id, '-e', '--silent',
         '--accept-package-agreements', '--accept-source-agreements'
     )
 
@@ -286,11 +337,13 @@ function Install-WingetApp {
     }
 
     $outputText = ($res.Lines -join "`r`n").Trim()
-    # 0 = installed; -1978335189 (0x8A15002B) = already installed and up to date
+    # 0 = installed/upgraded; -1978335189 (0x8A15002B) = already installed and up to date
     $isSuccess = ($res.ExitCode -eq 0) -or ($res.ExitCode -eq -1978335189)
+    $hint = if ($isSuccess) { '' } else { Get-WingetErrorHint -ExitCode $res.ExitCode -Output $outputText }
     return [PSCustomObject]@{
         Success  = $isSuccess
         ExitCode = $res.ExitCode
         Output   = $outputText
+        Hint     = $hint
     }
 }

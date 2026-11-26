@@ -14,11 +14,14 @@ echo winget was not found on this PC. Bootstrapping Microsoft App Installer...
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference = 'Stop'; " ^
   "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-  "$vclibs = Join-Path $env:TEMP 'Microsoft.VCLibs.x64.14.00.Desktop.appx'; " ^
+  "$arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITEW6432'); " ^
+  "if (-not $arch) { $arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE') }; " ^
+  "$vcArch = if ($arch -eq 'ARM64') { 'arm64' } elseif ($arch -eq 'X86') { 'x86' } else { 'x64' }; " ^
+  "$vclibs = Join-Path $env:TEMP ('Microsoft.VCLibs.' + $vcArch + '.14.00.Desktop.appx'); " ^
   "$bundle = Join-Path $env:TEMP 'Microsoft.DesktopAppInstaller.msixbundle'; " ^
   "if (-not (Get-AppxPackage -Name 'Microsoft.VCLibs.140.00.UWPDesktop' -ErrorAction SilentlyContinue)) { " ^
-  "  Write-Host 'Downloading VCLibs dependency...'; " ^
-  "  Invoke-WebRequest -Uri 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' -OutFile $vclibs -UseBasicParsing; " ^
+  "  Write-Host ('Downloading ' + $vcArch + ' VCLibs dependency...'); " ^
+  "  Invoke-WebRequest -Uri ('https://aka.ms/Microsoft.VCLibs.' + $vcArch + '.14.00.Desktop.appx') -OutFile $vclibs -UseBasicParsing; " ^
   "  Add-AppxPackage -Path $vclibs; " ^
   "  Remove-Item $vclibs -Force -ErrorAction SilentlyContinue; " ^
   "} " ^

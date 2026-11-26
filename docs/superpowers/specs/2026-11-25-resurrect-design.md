@@ -1,111 +1,57 @@
-# Resurrect — One-Click Windows App Installer Design
+# Resurrect — Design (current implementation)
 
 **Date:** 2026-11-25
-**Status:** Approved for planning
+**Updated:** 2026-11-26
+**Status:** Implemented (browser UI rewrite)
 
 ## 1. Purpose & Scope
 
-**Resurrect** is a portable, standalone Windows desktop utility for setting up a PC with a personal list of essential apps in one click.
+Resurrect is a portable Windows utility for setting up a PC from a personal list of apps and CLI tools. It runs with stock Windows PowerShell 5.1 and needs no third-party runtime.
 
-- **Target environment:** Fresh or existing Windows 10/11 PCs with zero pre-installed third-party runtimes.
-- **Entry point:** Double-clicking `resurrect.bat` checks/bootstraps `winget` if missing and launches the native WPF desktop GUI.
-- **Personal list management:** Users can search `winget` directly inside the GUI via an **Add App** dialog (e.g., searching `"vlc"`), add results to their personal list (`apps.json`), remove apps, and install all selected apps silently in one click.
+- **Entry point:** `resurrect.bat` bootstraps `winget` if absent, then starts `src/Resurrect.ps1`.
+- **UI:** A local HTTP server serves a browser UI in Microsoft Edge app mode (or the default browser). The UI polls `/api/state` for live status, progress, and logs.
+- **Personal list:** `apps.json` holds the saved apps, including custom install/check commands.
+- **Installers:** winget, GitHub Releases, npm, pip, and arbitrary PowerShell script entries.
 
-Out of scope: custom non-winget URL scrapers, cloud sync, or multi-user profiles.
+Out of scope: cloud sync, multi-user profiles, and remote access. The server binds only to `127.0.0.1`.
 
-## 2. Architecture & File Layout
+## 2. Architecture
 
 ```text
-resurrect/
-├── resurrect.bat                 # Double-click launcher + winget bootstrapper
-├── apps.json                     # Personal app list (auto-created if missing)
-├── src/
-│   ├── Resurrect.ps1             # Main WPF controller & background runspace orchestration
-│   ├── WingetService.ps1         # Pure winget CLI wrapper & output parser
-│   ├── AppStore.ps1              # Pure apps.json load/save/add/remove logic
-│   ├── MainWindow.xaml           # Main window layout
-│   └── AddAppDialog.xaml         # Search & add app modal dialog
-└── tests/
-    └── Resurrect.Tests.ps1       # Automated unit tests (AppStore + WingetService)
+resurrect.bat
+  └─ src/Resurrect.ps1               Entry point / module wiring
+       └─ src/WebServer.ps1          HttpListener, API routing, static UI
+            ├─ src/AppStore.ps1      JSON persistence and merging
+            ├─ src/WingetService.ps1 winget search/list/upgrade/install/snapshot
+            ├─ src/ScriptService.ps1 npm/pip/script commands
+            ├─ src/GitHubService.ps1 release lookup and installer
+            └─ src/Catalog.ps1       curated starter packs
+       └─ src/web/                   index.html, styles.css, app.js
 ```
 
-### Design Principles
-- **Zero external runtimes:** Uses Windows PowerShell 5.1+ and .NET Framework WPF (`PresentationFramework`), both built into Windows 10/11.
-- **Separation of concerns:** `AppStore.ps1` and `WingetService.ps1` contain pure, testable functions with no WPF UI dependencies. `Resurrect.ps1` handles UI state, event wiring, and background runspaces.
-- **Non-blocking UI:** `winget list`, `winget search`, and `winget install` execute in background PowerShell runspaces and marshal UI updates back via `Dispatcher.Invoke`.
+Long-running work (status refresh, searches, snapshot, install batches) runs in separate PowerShell runspaces. The server tracks their handles, ends/disposes them, and logs errors.
 
-## 3. Data Model (`apps.json`)
+## 3. Security model
 
-`apps.json` stores a JSON array of app entries sorted or ordered as added:
+- The listener is bound to `127.0.0.1` only.
+- A random 32-hex-character token is generated per launch, injected into `index.html`, and required in the `X-Resurrect-Token` header on every API call.
+- API requests validate `Host` and optional `Origin` / `Sec-Fetch-Site` headers, and require `Content-Type: application/json` for JSON bodies.
+- Request bodies are capped at 1 MiB; 500 responses contain generic text and details go to the in-app log.
+- npm and pip IDs are validated before being interpolated into commands. GitHub repository names and asset file names are validated; archive entries are checked for path traversal.
+- `apps.json` is written via a temp file plus atomic replace, and mutations are serialized under a lock.
 
-```json
-[
-  {
-    "id": "VideoLAN.VLC",
-    "name": "VLC media player"
-  }
-]
-```
+## 4. App state machine
 
-- If `apps.json` does not exist on startup, `AppStore.ps1` initializes an empty array `[]` (and creates the file on first save).
-- If `apps.json` contains malformed JSON, `AppStore.ps1` copies it to `apps.json.bak.<timestamp>`, surfaces a warning to the user, and initializes an empty list rather than silently discarding data.
-- Duplicate entries (case-insensitive match on `id`) are rejected when adding.
+Each saved app is a synchronized hashtable with `id`, `name`, `category`, `type`, `installCommand`, `checkCommand`, `status`, `availableVersion`, and `errorHint`.
 
-## 4. Component Details & Data Flow
+Statuses: `Ready`, `Installed`, `UpdateAvailable`, `Queued`, `Installing`, `Done`, `Failed`.
 
-### 4.1 `resurrect.bat` (Launcher & Bootstrapper)
-1. Checks `winget --version` (redirecting output to `nul`).
-2. If `winget` is missing, runs an inline PowerShell bootstrapper that:
-   - Downloads `Microsoft.VCLibs.x64.14.00.Desktop.appx` (if not installed) and `Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle` from Microsoft's official `winget-cli` latest release.
-   - Installs them via `Add-AppxPackage`.
-   - On failure (e.g., offline), prints a clear error message and `pause`s so the user can read it.
-3. Launches `powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%~dp0src\Resurrect.ps1"` (or visible console only if bootstrap fails).
+Before a batch starts, the server records each item's original status. Apps that were `UpdateAvailable` are installed with `winget upgrade`; explicit `mode: "upgrade"` upgrades everything eligible. Cancellation restores queued items to their prior status and version. Refresh never overwrites active `Installing` / `Queued` items.
 
-### 4.2 `src/AppStore.ps1`
-- `Get-AppList -Path <string>`: Reads and parses `apps.json`. Handles missing file (`@()`) and corrupt JSON (backup + throw/warn).
-- `Save-AppList -Path <string> -Apps <array>`: Writes UTF-8 JSON with consistent formatting.
-- `Add-AppEntry -Apps <array> -Id <string> -Name <string>`: Returns updated array or throws/returns duplicate indicator if `Id` already exists (case-insensitive).
-- `Remove-AppEntry -Apps <array> -Id <string>`: Removes matching entry by `Id` (case-insensitive).
+## 5. Lifetime
 
-### 4.3 `src/WingetService.ps1`
-- Sets `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` when invoking `winget`.
-- `Parse-WingetTable -Lines <string[]>`: Finds the `---` separator line, determines column start offsets from the header line immediately above it (`Name`, `Id`, `Version`, `Match`/`Source`), strips spinner/progress noise, and returns structured objects (`Name`, `Id`, `Version`, `Source`).
-- `Search-WingetApps -Query <string>`: Runs `winget search "<Query>" --accept-source-agreements` and returns parsed results.
-- `Get-InstalledWingetIds`: Runs `winget list --accept-source-agreements` and returns a `HashSet[string]` (case-insensitive) of installed package IDs.
-- `Install-WingetApp -Id <string>`: Runs `winget install --id "<Id>" -e --silent --accept-package-agreements --accept-source-agreements` and returns `{ Success, ExitCode, Output }`.
+The UI heartbeats `/api/ping` every three seconds; every API request refreshes the last-activity timestamp. The server exits after a few minutes without activity, or immediately when the **Quit** button posts `/api/shutdown`. Reloading or closing a tab does not shut it down.
 
-### 4.4 `src/MainWindow.xaml` & `src/Resurrect.ps1`
-- **Toolbar:**
-  - **+ Add App** — Opens `AddAppDialog.xaml`.
-  - **Remove Selected** — Removes checked apps from `apps.json` (with confirmation if multiple).
-  - **Select All / Deselect All** — Toggles checkboxes.
-  - **Refresh Status** — Re-queries `winget list` in the background.
-  - **Install Selected** (primary action) — Starts sequential background install of checked apps; switches to **Cancel** while running.
-- **App List (`DataGrid` / `ListView`):**
-  - Columns: Checkbox (`IsSelected`), `Name`, `Id`, `Status` (`Ready`, `Installed`, `Queued`, `Installing...`, `Done`, `Failed`).
-  - On startup/refresh: apps already present in `Get-InstalledWingetIds` are marked `Installed` and unchecked by default; missing apps are checked by default.
-- **Progress & Log Panel:**
-  - Progress bar (`0..SelectedCount`) + status summary label.
-  - Read-only monospace log box showing live command output and exit codes.
+## 6. Verification
 
-### 4.5 `src/AddAppDialog.xaml`
-- Search input box (supports pressing `Enter`) + **Search** button.
-- Results list (`Name`, `Id`, `Version`, `Source`) populated in the background via `Search-WingetApps`.
-- **Add to List** button (enabled when a row is selected) → adds to `apps.json` via `AppStore.ps1`, refreshes the main window list, and shows inline feedback if already in the list.
-
-## 5. Error Handling
-
-- **Offline / winget unavailable:** Clear status message in the log/dialog; UI remains usable without crashing.
-- **Partial batch failure:** If an app's `winget install` returns a non-zero exit code (other than "already installed"), mark that row `Failed`, log the exit code and output, and continue to the next selected app.
-- **Cancellation:** Clicking **Cancel** sets a cancellation flag checked between installs (and terminates any active child process if safe) and marks remaining queued items back to `Ready`.
-- **Elevation:** Apps requiring UAC elevation trigger Windows' normal UAC prompt when `winget` runs their installer; failures due to cancelled UAC are caught and reported as `Failed`.
-
-## 6. Testing & Verification
-
-1. **Automated Unit Tests (`tests/Resurrect.Tests.ps1`):**
-   - `AppStore.ps1`: missing file handling, save & reload round-trip, duplicate ID rejection (case-insensitive), removal, and corrupt JSON backup behavior.
-   - `WingetService.ps1`: `Parse-WingetTable` with realistic `winget search` and `winget list` outputs (including spinner lines, truncated columns, missing `Source` column, and Unicode characters), plus `Install-WingetApp` command/exit-code handling.
-2. **Live Smoke Test:**
-   - Launch `resurrect.bat` on the target Windows PC.
-   - Verify `winget` check passes and installed status loads cleanly.
-   - Open **+ Add App**, search `"vlc"`, verify `VideoLAN.VLC` appears, add it to `apps.json`, and verify it persists across restart.
+Pester 3.4 tests cover persistence, winget parsing/install results, catalog, app merging, CLI command validation, GitHub asset selection, and WebServer helper behaviour. A local smoke harness starts the server on a fixed loopback port and verifies token injection, authenticated state/catalog/ping, add/remove, and shutdown.

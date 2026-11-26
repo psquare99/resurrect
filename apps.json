@@ -14,5 +14,39 @@
     {
         "id":  "Brave.Brave",
         "name":  "Brave"
+    },
+    {
+        "id":  "Microsoft.VisualStudioCode",
+        "name":  "Microsoft Visual Studio Code"
+    },
+    {
+        "id":  "Git.Git",
+        "name":  "Git"
+    },
+    {
+        "id":  "Google.Antigravity",
+        "name":  "Antigravity"
+    },
+    {
+        "id":  "Google.AndroidStudio",
+        "name":  "Android Studio"
+    },
+    {
+        "id":  "OpenJS.NodeJS",
+        "name":  "Node.js"
+    },
+    {
+        "id":  "Intel.IntelDriverAndSupportAssistant",
+        "name":  "Intel® Driver \u0026 Support Assistant"
+    },
+    {
+        "id":  "7zip.7zip",
+        "name":  "7-Zip",
+        "category":  "Utilities"
+    },
+    {
+        "id":  "Python.Python.3.12",
+        "name":  "Python 3.12",
+        "category":  "CLI \u0026 Runtimes"
     }
 ]

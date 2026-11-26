@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="resurrect-session-token" content="__RESURRECT_TOKEN__" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Resurrect — Essential App Installer</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div class="connection-banner" id="connectionBanner" role="status" aria-live="polite" hidden></div>
+
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div>
+          <h1>Resurrect</h1>
+          <p class="subtitle">One-click Windows setup &amp; app recovery via winget</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="stats-pills" id="statsPills">
+          <span class="stat-pill"><strong id="statTotal">0</strong> Listed</span>
+          <span class="stat-pill stat-ok"><strong id="statInstalled">0</strong> Installed</span>
+          <span class="stat-pill stat-warn" id="statUpdatesWrap" hidden><strong id="statUpdates">0</strong> Updates</span>
+          <span class="stat-pill stat-info"><strong id="statReady">0</strong> Ready</span>
+        </div>
+
+        <button class="btn btn-ghost" id="importProfileBtn" title="Import apps from a JSON profile">Import</button>
+        <button class="btn btn-ghost" id="exportProfileBtn" title="Export your apps.json">Export</button>
+        <button class="btn btn-icon" id="themeToggleBtn" title="Toggle light/dark theme" aria-label="Toggle theme">🌙</button>
+        <button class="btn btn-danger-ghost" id="quitBtn" title="Stop the local Resurrect server">Quit</button>
+      </div>
+    </header>
+
+    <!-- Primary Toolbar -->
+    <section class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn btn-secondary" id="openAddModalBtn">+ Add Apps</button>
+        <button class="btn btn-secondary" id="openSnapshotModalBtn" title="Scan apps currently installed on this PC">Snapshot PC</button>
+        <div class="divider"></div>
+        <button class="btn btn-ghost" id="selectMissingBtn">Select Ready</button>
+        <button class="btn btn-ghost" id="selectUpdatesBtn" hidden>Select Updates</button>
+        <button class="btn btn-ghost" id="selectAllBtn">All</button>
+        <button class="btn btn-ghost" id="deselectAllBtn">None</button>
+        <div class="divider"></div>
+        <button class="btn btn-ghost" id="refreshBtn">↻ Refresh</button>
+        <button class="btn btn-danger-ghost" id="removeSelectedBtn">Remove</button>
+      </div>
+
+      <div class="toolbar-right">
+        <button class="btn btn-warning" id="retryFailedBtn" hidden>Retry Failed</button>
+        <button class="btn btn-primary" id="installBtn">Install Selected (0)</button>
+      </div>
+    </section>
+
+    <!-- Filter & Category Bar -->
+    <section class="filter-bar">
+      <div class="category-pills" id="categoryPills"></div>
+      <div class="search-inline">
+        <input type="search" id="listFilterInput" placeholder="Filter your list..." autocomplete="off" />
+      </div>
+    </section>
+
+    <!-- Active Batch Progress Banner -->
+    <section class="progress-banner" id="progressBanner" hidden>
+      <div class="progress-top">
+        <div>
+          <span class="progress-badge" id="progressCounter">0 of 0</span>
+          <strong id="progressAppName">Preparing...</strong>
+          <span class="progress-label" id="progressLabel"></span>
+        </div>
+        <button class="btn btn-danger-ghost btn-sm" id="cancelInstallBtn">Cancel</button>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <!-- Main App List -->
+    <main class="card list-card">
+      <div class="table-wrap">
+        <table class="app-table">
+          <thead>
+            <tr>
+              <th class="col-check"><input type="checkbox" id="headerCheck" aria-label="Toggle visible" /></th>
+              <th>Application</th>
+              <th>Category</th>
+              <th>Winget ID</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="appTableBody"></tbody>
+        </table>
+        <div class="empty-state" id="emptyState" hidden>
+          <p>No apps match your current filter.</p>
+          <button class="btn btn-secondary" id="emptyAddBtn">+ Browse Starter Packs or Search</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Status Footer + Collapsible Log Drawer -->
+    <footer class="log-drawer">
+      <button type="button" class="log-header" id="logToggle" aria-expanded="false" aria-controls="logBody">
+        <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+        <span class="status-text" id="statusMessage" role="status" aria-live="polite">Ready.</span>
+        <span class="log-toggle-label" id="logToggleLabel">▲ Show Logs</span>
+      </button>
+      <pre class="log-body" id="logBody" hidden></pre>
+    </footer>
+  </div>
+
+  <!-- Hidden file input for JSON import -->
+  <input type="file" id="importFileInput" accept=".json,application/json" hidden />
+
+  <!-- Add Apps Modal (Starter Packs + Live Winget Search) -->
+  <div class="modal-backdrop" id="addModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="addModalTitle">Add Apps to Resurrect</h2>
+          <p class="modal-sub">Pick from curated starter packs or search the winget repository.</p>
+        </div>
+        <button class="btn btn-icon" data-close="addModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Add app methods">
+        <button class="tab active" role="tab" aria-selected="true" aria-controls="tabPacks" data-tab="packs">Starter Packs</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="tabSearch" data-tab="search">Search Winget</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="tabGithub" data-tab="github">Search GitHub</button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="tabCustom" data-tab="custom">Advanced (CLI)</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: Starter Packs -->
+        <div id="tabPacks" class="tab-panel active" role="tabpanel">
+          <div id="packsContainer" class="packs-grid"></div>
+        </div>
+
+        <!-- Tab 2: Live Winget Search -->
+        <div id="tabSearch" class="tab-panel" role="tabpanel">
+          <form class="search-form" id="wingetSearchForm">
+            <input type="text" id="wingetSearchInput" placeholder="Search winget (e.g., vlc, flutter, antigravity, powertoys)..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="wingetSearchBtn">Search</button>
+          </form>
+          <p class="muted-line" id="wingetSearchStatus">Enter a package name and press Search.</p>
+          <div class="modal-table-wrap">
+            <table class="app-table compact">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th>Name</th>
+                  <th>Id</th>
+                  <th>Version</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody id="wingetSearchBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 3: Search GitHub Releases -->
+        <div id="tabGithub" class="tab-panel" role="tabpanel">
+          <form class="search-form" id="githubSearchForm">
+            <input type="text" id="githubSearchInput" placeholder="Search GitHub (e.g., localsend, yt-dlp, rustdesk, ventoy)..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="githubSearchBtn">Search GitHub</button>
+          </form>
+          <p class="muted-line" id="githubSearchStatus">Search public GitHub repositories. Resurrect automatically downloads and installs the latest Windows release.</p>
+          <div class="modal-table-wrap">
+            <table class="app-table compact">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th>Repository</th>
+                  <th>Owner / Repo</th>
+                  <th>Stars</th>
+                </tr>
+              </thead>
+              <tbody id="githubSearchBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 4: Custom CLI / Script -->
+        <div id="tabCustom" class="tab-panel" role="tabpanel">
+          <form id="customCliForm" class="custom-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="customNameInput">Display Name</label>
+                <input type="text" id="customNameInput" placeholder="e.g., uv, Claude Code, Flutter" required />
+              </div>
+              <div class="form-field">
+                <label for="customTypeSelect">Installer Type</label>
+                <select id="customTypeSelect">
+                  <option value="script">PowerShell Script (irm | iex, custom)</option>
+                  <option value="npm">npm global package (npm install -g)</option>
+                  <option value="pip">Python pip package (pip install)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="customIdInput" id="customIdLabel">Unique ID</label>
+                <input type="text" id="customIdInput" placeholder="e.g., uv-cli (or npm/pip package name)" required />
+              </div>
+              <div class="form-field">
+                <label for="customCategoryInput">Category</label>
+                <input type="text" id="customCategoryInput" value="CLI &amp; Runtimes" />
+              </div>
+            </div>
+            <div class="form-field" id="customInstallCmdWrap">
+              <label for="customInstallCmdInput">Install Command (PowerShell)</label>
+              <input type="text" id="customInstallCmdInput" placeholder="e.g., irm https://astral.sh/uv/install.ps1 | iex" />
+            </div>
+            <div class="form-field">
+              <label for="customCheckCmdInput">Check Command (optional — used to detect Installed status)</label>
+              <input type="text" id="customCheckCmdInput" placeholder="e.g., uv --version" />
+            </div>
+            <div>
+              <button type="submit" class="btn btn-primary">Add CLI Tool to List</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="muted-line" id="addModalSelectionInfo">0 selected</span>
+        <div class="modal-footer-actions">
+          <button class="btn btn-ghost" data-close="addModal">Close</button>
+          <button class="btn btn-primary" id="confirmAddSelectedBtn" disabled>Add Selected to List</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Snapshot PC Modal -->
+  <div class="modal-backdrop" id="snapshotModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="snapshotModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="snapshotModalTitle">Snapshot Installed Apps</h2>
+          <p class="modal-sub">Capture apps currently installed on this PC into your Resurrect list before a reset.</p>
+        </div>
+        <button class="btn btn-icon" data-close="snapshotModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="search-form">
+          <input type="search" id="snapshotFilterInput" placeholder="Filter installed apps..." autocomplete="off" />
+          <button type="button" class="btn btn-ghost" id="snapshotRescanBtn">↻ Rescan</button>
+        </div>
+        <p class="muted-line" id="snapshotStatus">Scanning installed winget packages...</p>
+        <div class="modal-table-wrap">
+          <table class="app-table compact">
+            <thead>
+              <tr>
+                <th class="col-check"></th>
+                <th>Name</th>
+                <th>Winget ID</th>
+                <th>Version</th>
+              </tr>
+            </thead>
+            <tbody id="snapshotBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="muted-line" id="snapshotSelectionInfo">0 selected</span>
+        <div class="modal-footer-actions">
+          <button class="btn btn-ghost" data-close="snapshotModal">Close</button>
+          <button class="btn btn-primary" id="confirmSnapshotAddBtn" disabled>Save Selected to List</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
