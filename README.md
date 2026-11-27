@@ -55,8 +55,6 @@ tests/
   Resurrect.Tests.ps1         Pester tests
 ```
 
-`src/MainWindow.xaml` and `src/AddAppDialog.xaml` are legacy WPF files retained for reference; they are not used by the current UI.
-
 ## Tests
 
 Run the automated unit tests with Windows PowerShell's built-in Pester:
